@@ -22,6 +22,8 @@ namespace NMissionSystem {
 
 namespace NMissionSystem {
     class CMissionManager : public CAvaSingle<NMissionSystem::CMissionManager>, public Base::IAppSystem, public NEvent::CEventHandler {
+        friend class CMission;
+
         class CDisableSaveTriggersScope {
             private: 
             bool m_OldState;
@@ -45,6 +47,9 @@ namespace NMissionSystem {
         };
 
         private: 
+        // The members below were 8 bytes too low compared with the game;
+        // what belongs here is not known yet
+        uint64_t m_Unknown;
         std::vector<std::pair<SMissionCollection *,NMissionSystem::CMission *>,std::allocator<std::pair<SMissionCollection *,NMissionSystem::CMission *> > > m_MissionCollections;
         std::vector<NMissionSystem::CMission *,std::allocator<NMissionSystem::CMission *> > m_Missions;
         SRestartPointCollection* m_RestartPointCollection;
@@ -132,7 +137,12 @@ namespace NMissionSystem {
         void TriggerAutoSave(NMissionSystem::CMissionManager::EAutoSaveType);
         void EnableTriggers(bool);
         NMissionSystem::CMission* GetActiveMission() const;
-        void SetActiveMission(NMissionSystem::CMission*);
+        // Inline in the game: expanded wherever a main mission becomes active
+        void SetActiveMission(NMissionSystem::CMission* mission) {
+            m_ActiveMissionFailed = false;
+            m_MainMissionStateChanged |= m_ActiveMission != mission;
+            m_ActiveMission = mission;
+        }
         void AddMissionToEvaluate(const NMissionSystem::CMission*);
         void SetMissionCompleted(const NMissionSystem::CMission*);
         bool IsActiveMissionFailed() const;

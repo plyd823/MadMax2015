@@ -20,14 +20,19 @@ LABEL = re.compile(r"^[0-9a-f]+ <(.+)>:$")
 PADDING = re.compile(r"\bnop\b|^xchg\s+ax,ax$")
 
 
-def mask_weak_addresses(instructions):
-    """Hide the address in GCC's "is this weak symbol linked in" check.
+def mask_linked_addresses(instructions):
+    """Hide addresses that are only fixed because the originals are linked.
+
+    Covers switch jump tables and GCC's "is this weak symbol linked in" check.
 
     The split originals hard-code it (mov ecx,0x52d4b0); our unlinked objects
     hold 0 plus a relocation. Only an address check tests the full 64-bit
     register right after loading a 32-bit constant.
     """
     for i, insn in enumerate(instructions):
+        # A switch's jump table address is hard-coded in the originals too
+        insn = re.sub(r"^(jmp QWORD PTR \[r\w+\*8\+)0x[0-9a-f]+\]$", r"\g<1>TABLE]", insn)
+        instructions[i] = insn
         load_constant = re.match(r"mov e(\w\w),0x[0-9a-f]+$", insn)
         if load_constant:
             test = "test r{0},r{0}".format(load_constant.group(1))
@@ -55,7 +60,7 @@ def load(path):
         if insn and not PADDING.search(insn):
             current.append(" ".join(insn.split()))
     for instructions in functions.values():
-        mask_weak_addresses(instructions)
+        mask_linked_addresses(instructions)
     return functions
 
 

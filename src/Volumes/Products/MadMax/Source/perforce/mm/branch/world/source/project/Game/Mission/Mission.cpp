@@ -51,15 +51,66 @@ uint32_t NMissionSystem::CMission::GetActiveObjectiveId() const {
 }
 
 bool NMissionSystem::CMission::LoadResource() {
+    if(this->m_Data->m_ResourceStatusFlags == 0) {
+        if(this->m_Data->m_MissionLocationEvents.m_Count) {
+            SendMissionEvent(this->m_Data->m_MissionLocationEvents.m_Data[EVENT_TYPE_LOCATION_LOAD]);
+            this->m_Data->m_ResourceStatusFlags = 1;
+            return true;
+        }
 
+        this->m_Data->m_ResourceStatusFlags = 2;
+    }
+
+    return false;
 }
 
 void NMissionSystem::CMission::UnloadResource() {
+    if(this->m_Data->m_ResourceStatusFlags != 0) {
+        if(this->m_Data->m_MissionLocationEvents.m_Count) {
+            SendMissionEvent(this->m_Data->m_MissionLocationEvents.m_Data[EVENT_TYPE_LOCATION_UNLOAD]);
+        }
 
+        this->m_Data->m_ResourceStatusFlags = 0;
+    }
 }
 
-void NMissionSystem::CMission::CreateAndSendEvent(NMissionSystem::EMissionEventType) const {
+void NMissionSystem::CMission::CreateAndSendEvent(NMissionSystem::EMissionEventType type) const {
+    const uint32_t missionEvent = this->m_Data->m_MissionEvents[type];
+    uint32_t globalEvent;
 
+    switch(type) {
+    case EVENT_TYPE_UNLOCKED:
+    case EVENT_TYPE_ABORTED:
+    case EVENT_TYPE_LOCKED:
+        globalEvent = 0;
+        break;
+    case EVENT_TYPE_ACTIVATED:
+        if(this->m_Data->m_MissionType == 0) {
+            CAvaSingle<NMissionSystem::CMissionManager>::Instance->SetActiveMission(const_cast<CMission*>(this));
+        }
+        globalEvent = 0xc210d5f9;
+        break;
+    case EVENT_TYPE_COMPLETED:
+        globalEvent = 0x12663de3;
+        break;
+    case EVENT_TYPE_FAILED:
+        globalEvent = 0x3778a964;
+        break;
+    default:
+        return;
+    }
+
+    if(missionEvent) {
+        SendMissionEvent(missionEvent);
+    }
+
+    if(globalEvent) {
+        SendMissionEvent(globalEvent);
+    }
+
+    if(this->m_Data->m_MissionType != 0 && type == EVENT_TYPE_COMPLETED) {
+        SendMissionEvent(0xcf390317);
+    }
 }
 
 bool NMissionSystem::CMission::Unlock() {
@@ -83,7 +134,17 @@ bool NMissionSystem::CMission::IsResourceLoaded() const {
 }
 
 void NMissionSystem::CMission::ForceSendObjectiveEvents() const {
+    SMissionObjective* objective = this->m_Data->m_Objectives.m_Data;
 
+    for(; objective != this->m_Data->m_Objectives.m_Data + this->m_Data->m_Objectives.m_Count; ++objective) {
+        if(objective->m_Activated && !objective->m_Completed) {
+            objective->m_Activated = true;
+            objective->m_Completed = false;
+            SendMissionEvent(objective->m_EventHash[5]);
+            SendMissionEvent(objective->m_EventHash[2]);
+            return;
+        }
+    }
 }
 
 SMissionObjective* NMissionSystem::CMission::GetMissionObjective(const uint32_t id) const {
@@ -148,7 +209,44 @@ void NMissionSystem::CMission::SendQuestData(Quest::QUEST_TYPE type, SMissionDat
 }
 
 bool NMissionSystem::CMission::Activate() {
+    if(this->m_Data->m_Completed || this->m_Data->m_Locked) {
+        return false;
+    }
 
+    // Only one main mission can be active
+    if(this->m_Data->m_MissionType == 0 && CAvaSingle<NMissionSystem::CMissionManager>::Instance->m_ActiveMission) {
+        return false;
+    }
+
+    bool activated = false;
+
+    if(!this->m_Data->m_Activated) {
+        this->m_Data->m_Activated = true;
+
+        if(this->m_Data->m_Objectives.m_Count) {
+            this->m_Data->m_Objectives.m_Data[0].m_Activated = true;
+        }
+
+        this->SendQuestData(static_cast<Quest::QUEST_TYPE>(0), this->m_Data);
+        activated = true;
+    }
+
+    // Wait for the location to stream in before announcing the mission
+    if(this->LoadResource()) {
+        return activated;
+    }
+
+    if(this->m_Data->m_MissionType == 0) {
+        CAvaSingle<NMissionSystem::CMissionManager>::Instance->SetActiveMission(this);
+    }
+
+    if(this->m_Data->m_MissionEvents[EVENT_TYPE_ACTIVATED]) {
+        SendMissionEvent(this->m_Data->m_MissionEvents[EVENT_TYPE_ACTIVATED]);
+    }
+
+    SendMissionEvent(0xc210d5f9);
+    this->ForceSendObjectiveEvents();
+    return activated;
 }
 
 void NMissionSystem::CMission::Load(CSaveContainer const&, int&) {
@@ -243,10 +341,63 @@ void NMissionSystem::CMission::SendProgressionCompleteData() {
     CAvaSingle<NMissionSystem::CMissionManager>::Instance->UpdateStats(this->m_Data->m_MissionType);
 }
 
-// Stub. The attributes and asm stop GCC from inlining or dropping calls to it.
-__attribute__((noinline, noclone)) bool NMissionSystem::CMission::Complete() {
-    __asm__ __volatile__("" ::: "memory");
-    return false;
+static inline uint64_t FindRestartPointID(const SRestartPointCollection* points, const uint32_t nameId) {
+    if(points) {
+        for(uint32_t i = 0; i < points->m_RestartPoints.m_Count; ++i) {
+            if(points->m_RestartPoints.m_Data[i].m_NameId == nameId) {
+                return points->m_RestartPoints.m_Data[i].m_ID;
+            }
+        }
+    }
+
+    return 0;
+}
+
+bool NMissionSystem::CMission::Complete() {
+    if(!this->m_Data->m_Activated) {
+        return false;
+    }
+
+    this->m_Data->m_Completed = true;
+    this->m_Data->m_Activated = false;
+
+    this->UnloadResource();
+
+    SMissionObjective* objective = this->m_Data->m_Objectives.m_Data;
+
+    for(; objective != this->m_Data->m_Objectives.m_Data + this->m_Data->m_Objectives.m_Count; ++objective) {
+        objective->m_Activated = false;
+        objective->m_Completed = false;
+    }
+
+    this->m_Data->m_ParentEventReceived = false;
+
+    NMissionSystem::CMissionManager* manager = CAvaSingle<NMissionSystem::CMissionManager>::Instance;
+
+    if(this == manager->m_ActiveMission) {
+        manager->m_ActiveMission = nullptr;
+        manager->m_MainMissionStateChanged = true;
+    }
+
+    manager->SetRestartPointEnable(FindRestartPointID(manager->m_RestartPointCollection, this->m_Data->m_RestartPointNameID), true);
+
+    if(manager->m_MissionsToEvaluateCount < 64) {
+        manager->m_MissionsToEvaluate[manager->m_MissionsToEvaluateCount++] = this;
+    }
+
+    if(this->m_Data->m_MissionEvents[EVENT_TYPE_COMPLETED]) {
+        SendMissionEvent(this->m_Data->m_MissionEvents[EVENT_TYPE_COMPLETED]);
+    }
+
+    SendMissionEvent(0x12663de3);
+
+    if(this->m_Data->m_MissionType != 0) {
+        SendMissionEvent(0xcf390317);
+    }
+
+    this->SendQuestData(static_cast<Quest::QUEST_TYPE>(4), this->m_Data);
+    CAvaSingle<NMissionSystem::CMissionManager>::Instance->UpdateStats(this->m_Data->m_MissionType);
+    return true;
 }
 
 bool NMissionSystem::CMission::CompleteObjective(uint32_t index) {
