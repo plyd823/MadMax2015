@@ -100,6 +100,7 @@ namespace NEvent {
             data.m_Pointers[1] = nullptr;
             data.m_Pointers[2] = nullptr;
             data.m_Pointers[3] = nullptr;
+            data.m_Pointers[4] = nullptr;
 
             NEvent::CBaseSendEvent::Send(data);
         };

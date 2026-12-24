@@ -31,3 +31,6 @@ objdiff.json
 base_objects/
 target_objects/
 output_classes/
+notes/dump_classes.txt
+notes/dump_state_types.txt
+notes/names.txt

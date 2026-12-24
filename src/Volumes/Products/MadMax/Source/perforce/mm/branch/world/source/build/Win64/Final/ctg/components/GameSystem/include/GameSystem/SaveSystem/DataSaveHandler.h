@@ -11,7 +11,15 @@
 #include <utility>
 #include <vector>
 
+#include <cstdint>
+#include <map>
+
 class CDataSaveHandler {
+    public:
+    void* AllocateRAWData(unsigned long long objectID, unsigned long size);
+    void* GetAllocatedRAWDataPtr(unsigned long long objectID) const;
+
+    private:
     struct SDataSave {
         public:
         uint64_t m_Size;

@@ -206,4 +206,7 @@ class DecompProject:
 
         for lib in self.libs:
             for obj in lib.objects():
+                # Units without a source file stay in objdiff.json only
+                if not pathexists(obj.path()):
+                    continue
                 target_compile(writer, self.config, lib, obj)

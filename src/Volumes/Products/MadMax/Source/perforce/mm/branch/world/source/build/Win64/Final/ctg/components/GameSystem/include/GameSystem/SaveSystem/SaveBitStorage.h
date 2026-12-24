@@ -11,6 +11,8 @@
 #include <utility>
 #include <vector>
 
+#include <cstdint>
+
 class CSaveBitStorage {
     uint64_t* m_Hashes;
     uint64_t* m_Bits;

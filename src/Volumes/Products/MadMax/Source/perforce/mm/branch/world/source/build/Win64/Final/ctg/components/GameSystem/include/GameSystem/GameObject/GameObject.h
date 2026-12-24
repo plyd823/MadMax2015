@@ -10,7 +10,15 @@ class CAABox;
 class CAnimatedModel;
 class CSaveContext;
 class CSaveInfo;
-class static_string;
+class CRuntimeContainer;
+class CMatrix4f;
+class CRttiTypeId;
+// Minimal form: a wrapped string literal
+class static_string {
+    public:
+    static_string(const char* str) : m_Str(str) {}
+    const char* m_Str;
+};
 namespace NModelSystem {
     class CModelInstance;
 }
@@ -27,7 +35,7 @@ namespace NCharacterSystem {
 #include <unordered_map>
 #include <utility>
 #include <vector>
-#include "build/Win64/Final/engine/AvaCore/main/AvaCore/Types/Rtti.h"
+#include "AvaCore/Types/Rtti.h"
 #include <cstdint>
 #include <array>
 #include <list>
@@ -37,11 +45,12 @@ namespace NCharacterSystem {
 #include <unordered_map>
 #include <utility>
 #include <vector>
-#include "build/Win64/Final/ctg/components/GameSystem/include/GameSystem/UpdateQueue.h"
-#include "build/Win64/Final/engine/AvaCore/main/AvaCore/Types/ObjectID.h"
-#include "build/Win64/Final/engine/AvaCore/main/AvaCore/FileHandling/Parsing/PropertyContainerAllocators.h"
-#include "build/Win64/Final/engine/AvaCore/main/AvaCore/FileHandling/Parsing/Variant.h"
-#include "build/Win64/Final/ctg/components/GameSystem/include/GameSystem/SaveSystem/SaveInfo.h"
+#include "GameSystem/UpdateQueue.h"
+#include "AvaCore/Types/ObjectID.h"
+#include "AvaCore/FileHandling/Parsing/PropertyContainerAllocators.h"
+#include "AvaCore/FileHandling/Parsing/Variant.h"
+#include "GameSystem/SaveSystem/SaveInfo.h"
+#include "AvaCore/Types/HashString.h"
 
 class CGameObject : public CRtti {
     public:
@@ -66,10 +75,10 @@ class CGameObject : public CRtti {
     protected: 
     uint8_t m_Inited : 1; /* BitPos=0 */
     uint8_t m_PostInited : 1; /* BitPos=1 */
+    uint8_t m_RemoveFromUpdate : 1; /* BitPos=0 */ // position inferred: CGameObject must be 0xC8
 
     public: 
     SUpdateQueueHandles m_UpdateHandles;
-    uint8_t m_RemoveFromUpdate : 1; /* BitPos=0 */
     std::vector<std::shared_ptr<CGameObject>,std::allocator<std::shared_ptr<CGameObject> > > m_Children; // BOOST PTR
     std::weak_ptr<CGameObject> m_Parent; // BOOST PTR
     std::weak_ptr<CGameObject> m_WeakThis; // BOOST PTR

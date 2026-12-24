@@ -1,13 +1,17 @@
 #include "Mission.h"
+#include "GameSystem/Online/OnlineManager.h"
 
 #ifdef BATCH_GAME_826130353_18_50
 
-void NMissionSystem::CMission::UnlockMsg() {
-    SEventID eventId(this->m_Data->m_Objectives.m_Data->m_EventHash[0], 0);
-
+// Sends a mission or objective event that carries no arguments
+static inline __attribute__((always_inline)) void SendMissionEvent(uint32_t eventHash) {
+    SEventID eventId(eventHash, 0);
     NEvent::CEventData eventData(0xffffffffff, nullptr, nullptr, nullptr, nullptr, nullptr);
-    
     CAvaSingle<CEventSystem>::Instance->SendEvent(&eventId, 1, eventData);
+}
+
+void NMissionSystem::CMission::UnlockMsg() {
+    SendMissionEvent(this->m_Data->m_MissionEvents[EVENT_TYPE_UNLOCK]);
 }
 
 void NMissionSystem::CMission::SetCompleted(bool completed) {
@@ -23,10 +27,11 @@ NMissionSystem::CMission::~CMission() {
 }
 
 const char* NMissionSystem::CMission::GetActiveObjectiveIdString() const {
-    for(int i = 0; i < this->m_Data->m_Objectives.m_Count; i++) {
-        if(this->m_Data->m_Objectives.m_Data[i].m_Activated &&
-        !this->m_Data->m_Objectives.m_Data[i].m_Completed) {
-            return this->m_Data->m_Objectives.m_Data[i].m_IDString;
+    const SMissionObjective* objective = this->m_Data->m_Objectives.m_Data;
+
+    for(; objective != this->m_Data->m_Objectives.m_Data + this->m_Data->m_Objectives.m_Count; ++objective) {
+        if(objective->m_Activated && !objective->m_Completed) {
+            return objective->m_IDString;
         }
     }
 
@@ -34,7 +39,15 @@ const char* NMissionSystem::CMission::GetActiveObjectiveIdString() const {
 }
 
 uint32_t NMissionSystem::CMission::GetActiveObjectiveId() const {
+    const SMissionObjective* objective = this->m_Data->m_Objectives.m_Data;
 
+    for(; objective != this->m_Data->m_Objectives.m_Data + this->m_Data->m_Objectives.m_Count; ++objective) {
+        if(objective->m_Activated && !objective->m_Completed) {
+            return objective->m_ID;
+        }
+    }
+
+    return 0;
 }
 
 bool NMissionSystem::CMission::LoadResource() {
@@ -73,8 +86,16 @@ void NMissionSystem::CMission::ForceSendObjectiveEvents() const {
 
 }
 
-SMissionObjective* NMissionSystem::CMission::GetMissionObjective(unsigned int) const {
+SMissionObjective* NMissionSystem::CMission::GetMissionObjective(const uint32_t id) const {
+    SMissionObjective* objective = this->m_Data->m_Objectives.m_Data;
 
+    for(; objective != this->m_Data->m_Objectives.m_Data + this->m_Data->m_Objectives.m_Count; ++objective) {
+        if(objective->m_ID == id) {
+            return objective;
+        }
+    }
+
+    return nullptr;
 }
 
 void NMissionSystem::CMission::SetLocked(bool locked) {
@@ -82,23 +103,48 @@ void NMissionSystem::CMission::SetLocked(bool locked) {
 }
 
 void NMissionSystem::CMission::CompleteActiveObjective() {
+    SMissionObjective* objective = this->m_Data->m_Objectives.m_Data;
+    SMissionObjective* end = objective + this->m_Data->m_Objectives.m_Count;
 
+    for(; objective != end; ++objective) {
+        if(objective->m_Activated && !objective->m_Completed) {
+            objective->m_Completed = true;
+            objective->m_Activated = false;
+
+            // Index 4 of the objective's event hashes
+            SendMissionEvent(objective->m_EventHash[4]);
+            return;
+        }
+    }
 }
 
 unsigned char NMissionSystem::CMission::GetStateFlags() const {
-
+    return (this->m_Data->m_Locked != 0)
+        | (this->m_Data->m_Activated ? 2 : 0)
+        | (this->m_Data->m_Completed ? 4 : 0)
+        | (this->m_Data->m_ParentEventReceived ? 8 : 0);
 }
 
-void NMissionSystem::CMission::SetStateFlags(unsigned char) {
-
+void NMissionSystem::CMission::SetStateFlags(const unsigned char flags) {
+    this->m_Data->m_Activated = flags & 2;
+    this->m_Data->m_Completed = flags & 4;
+    this->m_Data->m_Locked = flags & 1;
+    this->m_Data->m_ParentEventReceived = (flags & 8) != 0;
 }
 
 void NMissionSystem::CMission::Save(CSaveContainer&, int&) const {
 
 }
 
-void NMissionSystem::CMission::SendQuestData(Quest::QUEST_TYPE, SMissionData*) {
+void NMissionSystem::CMission::SendQuestData(Quest::QUEST_TYPE type, SMissionData* data) {
+    Quest quest;
+    quest.quest_name = data->m_IDString;
+    quest.quest_id = data->m_ID;
+    quest.quest_event_type = type;
+    quest.quest_critical_path = data->m_MissionType == 0;
 
+    SetupProgressionBaseData(&quest);
+    CAvaSingle<NNetwork::COnlineManager>::Instance->AddMetricData(&quest);
 }
 
 bool NMissionSystem::CMission::Activate() {
@@ -117,32 +163,127 @@ void NMissionSystem::CMission::Fail() {
 
 }
 
-void NMissionSystem::CMission::SendQuestData(Quest::QUEST_TYPE, SMissionObjective*, bool) {
+void NMissionSystem::CMission::SendQuestData(Quest::QUEST_TYPE type, SMissionObjective* objective, bool criticalPath) {
+    Quest quest;
+    quest.quest_name = objective->m_IDString;
+    quest.quest_id = objective->m_ID;
+    quest.quest_critical_path = criticalPath;
+    quest.quest_event_type = type;
 
+    SetupProgressionBaseData(&quest);
+    CAvaSingle<NNetwork::COnlineManager>::Instance->AddMetricData(&quest);
 }
 
-bool NMissionSystem::CMission::DeactivateObjective(unsigned int) {
+bool NMissionSystem::CMission::DeactivateObjective(uint32_t index) {
+    bool deactivated = false;
 
+    // Walks backwards. With index 0 the unsigned condition never ends the loop;
+    // the game's code has the same behaviour.
+    for(uint32_t i = this->m_Data->m_Objectives.m_Count - 1; i >= index; --i) {
+        SMissionObjective* objective = &this->m_Data->m_Objectives.m_Data[i];
+
+        if(objective->m_Activated) {
+            objective->m_Activated = false;
+            objective->m_Completed = false;
+            SendMissionEvent(objective->m_EventHash[3]);
+            this->SendQuestData(static_cast<Quest::QUEST_TYPE>(3), &this->m_Data->m_Objectives.m_Data[i], this->m_Data->m_MissionType == 0);
+            deactivated = true;
+        }
+    }
+
+    if(index != 0) {
+        --index;
+    }
+
+    if(deactivated) {
+        SMissionObjective* previous = &this->m_Data->m_Objectives.m_Data[index];
+        previous->m_Activated = true;
+        previous->m_Completed = false;
+        SendMissionEvent(previous->m_EventHash[5]);
+        SendMissionEvent(previous->m_EventHash[2]);
+        this->SendQuestData(static_cast<Quest::QUEST_TYPE>(0), &this->m_Data->m_Objectives.m_Data[index], this->m_Data->m_MissionType == 0);
+        return this->m_Data->m_MissionType != 0;
+    }
+
+    return false;
 }
 
-void NMissionSystem::CMission::ActivateObjective(unsigned int) {
-
+void NMissionSystem::CMission::ActivateObjective(const uint32_t id) {
+    SMissionObjective* objective = this->m_Data->m_Objectives.m_Data;
+    for(; objective != this->m_Data->m_Objectives.m_Data + this->m_Data->m_Objectives.m_Count; ++objective) {
+        objective->m_Activated = true;
+        // Objectives before the requested one count as done.
+        // This if/else shape is what matches the game.
+        if(objective->m_ID != id) {
+            objective->m_Completed = true;
+        } else {
+            this->SendQuestData(static_cast<Quest::QUEST_TYPE>(0), objective, this->m_Data->m_MissionType == 0);
+            break;
+        }
+    }
 }
 
 bool NMissionSystem::CMission::IsAchieved() const {
+    if(this->m_Data->m_Completed) {
+        return true;
+    }
 
+    const SMissionObjective* objective = this->m_Data->m_Objectives.m_Data;
+
+    for(; objective != this->m_Data->m_Objectives.m_Data + this->m_Data->m_Objectives.m_Count; ++objective) {
+        if(objective->m_Completed && objective->m_GameProgression) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 void NMissionSystem::CMission::SendProgressionCompleteData() {
     CAvaSingle<NMissionSystem::CMissionManager>::Instance->UpdateStats(this->m_Data->m_MissionType);
 }
 
-bool NMissionSystem::CMission::Complete() {
-
+// Stub. The attributes and asm stop GCC from inlining or dropping calls to it.
+__attribute__((noinline, noclone)) bool NMissionSystem::CMission::Complete() {
+    __asm__ __volatile__("" ::: "memory");
+    return false;
 }
 
-bool NMissionSystem::CMission::CompleteObjective(unsigned int) {
+bool NMissionSystem::CMission::CompleteObjective(uint32_t index) {
+    SMissionObjective* objective = &this->m_Data->m_Objectives.m_Data[index];
 
+    if(objective->m_Completed) {
+        return false;
+    }
+
+    // Every earlier objective is marked as reached and done
+    for(uint32_t i = 0; i < index; ++i) {
+        this->m_Data->m_Objectives.m_Data[i].m_Activated = true;
+        this->m_Data->m_Objectives.m_Data[i].m_Completed = true;
+    }
+
+    objective->m_Completed = true;
+    objective->m_Activated = false;
+    SendMissionEvent(objective->m_EventHash[4]);
+    this->SendQuestData(static_cast<Quest::QUEST_TYPE>(1), objective, this->m_Data->m_MissionType == 0);
+
+    if(objective->m_GameProgression) {
+        CAvaSingle<NMissionSystem::CMissionManager>::Instance->UpdateStats(this->m_Data->m_MissionType);
+    }
+
+    ++index;
+
+    if(index < this->m_Data->m_Objectives.m_Count) {
+        SMissionObjective* next = &this->m_Data->m_Objectives.m_Data[index];
+        next->m_Activated = true;
+        next->m_Completed = false;
+        SendMissionEvent(next->m_EventHash[5]);
+        SendMissionEvent(next->m_EventHash[2]);
+        return this->m_Data->m_MissionType != 0;
+    }
+
+    this->Complete();
+    return false;
 }
 
 bool NMissionSystem::CMission::HandleObjectiveEvent(NEvent::CEventImpl const*, NEvent::CEventData const&) {

@@ -12,7 +12,9 @@ namespace NMetricsEvent {
         virtual bool IsInstanceOf(CHashString) const;
         virtual bool RequiresImmediateProcessing() const;
         IEventData(const NMetricsEvent::IEventData&);
-        IEventData();
+        IEventData() {}
+        // Needed so event destructors end by setting the base vtable, as the game's do
+        virtual ~IEventData() {}
         NMetricsEvent::IEventData& operator=(const NMetricsEvent::IEventData&);
     };
 

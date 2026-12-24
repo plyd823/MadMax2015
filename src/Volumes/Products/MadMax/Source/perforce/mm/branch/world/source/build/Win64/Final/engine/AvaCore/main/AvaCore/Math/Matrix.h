@@ -4,12 +4,11 @@
 
 class CMatrix4f {
 public:
+    static CMatrix4f IDENTITY;
+    CMatrix4f() {}
     union {
-        struct {
-            public:
-            float e[16];
-            float m[4][4];
-        };
+        float e[16];
+        float m[4][4];
         public:
         float m00;
         float m01;

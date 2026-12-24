@@ -12,7 +12,8 @@
 #include <vector>
 
 namespace NEvent {
-    class CEventData {
+    struct CEventData {
+        CEventData() {}
         uint64_t m_Type;
         const void* m_Pointers[5];
 

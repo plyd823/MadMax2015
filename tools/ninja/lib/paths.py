@@ -131,6 +131,7 @@ class Object(PathObj):
 
         return pathjoin(
             self.config.build_dir,
+            "src",
             self.with_extension(".d"))
 
     def context_path(self) -> str:

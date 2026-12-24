@@ -50,8 +50,9 @@ class SProgressionBaseData : public SEventBaseData {
     virtual uint32_t GetIntegerField(CHashString, bool&) const;
     virtual int32_t GetSignedIntegerField(CHashString, bool&) const;
     SProgressionBaseData(const SProgressionBaseData&);
-    SProgressionBaseData();
-    virtual ~SProgressionBaseData();
+    // Inline: the game expands both wherever an event lives on the stack
+    SProgressionBaseData() : x(0), y(0), z(0), level(0), difficulty(0), time_stamp(0) {}
+    virtual ~SProgressionBaseData() {}
     SProgressionBaseData& operator=(const SProgressionBaseData&);
     void __local_vftable_ctor_closure();
     virtual void* __vecDelDtor(uint32_t);
@@ -59,6 +60,9 @@ class SProgressionBaseData : public SEventBaseData {
     public: 
     static CHashString ClassId();
 };
+
+// Fills in the map, area, position and time of an event
+void SetupProgressionBaseData(SProgressionBaseData* data);
 
 class Quest : public SProgressionBaseData {
     public:
@@ -86,8 +90,8 @@ class Quest : public SProgressionBaseData {
     virtual uint32_t GetIntegerField(CHashString, bool&) const;
     virtual int32_t GetSignedIntegerField(CHashString, bool&) const;
     Quest(const Quest&);
-    Quest();
-    virtual ~Quest();
+    Quest() : quest_id(0), quest_event_type(E_QUEST_STARTED), quest_critical_path(false) {}
+    virtual ~Quest() {}
     Quest& operator=(const Quest&);
     void __local_vftable_ctor_closure();
     virtual void* __vecDelDtor(uint32_t);
